@@ -32,18 +32,26 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Optional<ImageDetection> tryClaimWithFlush(Long generateImageId, String model, LocalDateTime now) {
+        ImageDetection claimed = ImageDetection.claim(generateImageId, model, now);
         try {
-            ImageDetectionJpaEntity saved =
-                    detectionRepository.saveAndFlush(ImageDetectionJpaEntity.claim(generateImageId, model, now));
-            return Optional.of(toDomain(saved));
+            return Optional.of(toDomain(detectionRepository.saveAndFlush(ImageDetectionJpaEntity.from(claimed))));
         } catch (DataIntegrityViolationException e) {
+            // 길이 초과·null 같은 다른 제약 위반도 같은 예외로 오므로, 실제로 행이 있을 때만 "이미 점유됨"으로 본다.
+            if (detectionRepository.findByGenerateImageId(generateImageId).isEmpty()) {
+                throw e;
+            }
             log.debug("가구 감지 작업이 이미 존재함: generateImageId={}", generateImageId);
             return Optional.empty();
         }
     }
 
+    /**
+     * 점유와 마찬가지로 호출자 트랜잭션 밖에서 바로 커밋한다.
+     * 호출자가 롤백해 시도 횟수 증가가 사라지면 최대 시도 횟수 제한이 깨지기 때문이다.
+     */
     @Override
-    public boolean reclaimStale(Long generateImageId, LocalDateTime now) {
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public Optional<ImageDetection> reclaimStale(Long generateImageId, LocalDateTime now) {
         int updated = detectionRepository.reclaimStale(
                 generateImageId,
                 DetectionStatus.RUNNING,
@@ -51,7 +59,7 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
                 ImageDetection.MAX_ATTEMPTS,
                 now
         );
-        return updated == 1;
+        return updated == 1 ? findByGenerateImageId(generateImageId) : Optional.empty();
     }
 
     @Override
@@ -60,16 +68,32 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
     }
 
     @Override
-    public ImageDetection save(ImageDetection detection) {
-        ImageDetectionJpaEntity entity = findEntity(detection.getId());
-        entity.applyResult(detection.getStatus(), detection.getFailureReason());
-        return toDomain(detectionRepository.save(entity));
-    }
+    @Transactional
+    public boolean saveResultIfOwner(ImageDetection detection, List<DetectedItem> items, LocalDateTime now) {
+        if (!detection.isFinished()) {
+            throw new IllegalStateException("끝나지 않은 감지 작업의 결과는 저장할 수 없습니다. id=" + detection.getId());
+        }
+        if (detection.getStatus() != DetectionStatus.DONE && !items.isEmpty()) {
+            throw new IllegalStateException("DONE 이 아닌 감지 작업에는 가구를 저장할 수 없습니다. status=" + detection.getStatus());
+        }
 
-    @Override
-    public void saveItems(Long detectionId, List<DetectedItem> items) {
-        ImageDetectionJpaEntity detection = findEntity(detectionId);
-        itemRepository.saveAll(items.stream().map(item -> toEntity(detection, item)).toList());
+        int updated = detectionRepository.finishIfOwner(
+                detection.getId(),
+                detection.getAttemptCount(),
+                DetectionStatus.RUNNING,
+                detection.getStatus(),
+                detection.getFailureReason(),
+                now
+        );
+        if (updated == 0) {
+            log.info("다른 요청이 이어받은 가구 감지 작업이라 결과를 버림: detectionId={}, attemptCount={}",
+                    detection.getId(), detection.getAttemptCount());
+            return false;
+        }
+
+        ImageDetectionJpaEntity owner = detectionRepository.getReferenceById(detection.getId());
+        itemRepository.saveAll(items.stream().map(item -> toEntity(owner, item)).toList());
+        return true;
     }
 
     @Override
@@ -77,11 +101,6 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
         return itemRepository.findAllByDetectionIdOrderByItemIndexAsc(detectionId).stream()
                 .map(this::toDomain)
                 .toList();
-    }
-
-    private ImageDetectionJpaEntity findEntity(Long detectionId) {
-        return detectionRepository.findById(detectionId)
-                .orElseThrow(() -> new IllegalStateException("가구 감지 작업을 찾을 수 없습니다. id=" + detectionId));
     }
 
     private ImageDetection toDomain(ImageDetectionJpaEntity entity) {

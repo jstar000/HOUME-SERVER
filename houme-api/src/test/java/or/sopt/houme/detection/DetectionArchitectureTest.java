@@ -11,7 +11,7 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 /**
  * detection 슬라이스의 레이어 의존 규칙을 컴파일된 바이트코드로 강제한다.
- * credit/carousel 등 기존 슬라이스와 동일 기준.
+ * 지금은 domain 규칙만 둔다. application 계층이 생기면 기존 슬라이스처럼 application → infra 금지 규칙을 추가한다.
  */
 @DisplayName("detection 헥사고날 레이어 아키텍처 규칙")
 class DetectionArchitectureTest {

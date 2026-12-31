@@ -8,9 +8,23 @@ import java.time.LocalDateTime;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+@DisplayName("가구 감지 작업의 상태 전이와 재점유 규칙")
 class ImageDetectionTest {
 
     private static final LocalDateTime CLAIMED_AT = LocalDateTime.of(2026, 12, 29, 9, 0);
+
+    @Test
+    @DisplayName("새로 점유한 작업은 RUNNING, 시도 1회로 시작한다")
+    void claimStartsRunningWithFirstAttempt() {
+        ImageDetection detection = ImageDetection.claim(100L, "gemini-3.5-flash-lite", CLAIMED_AT);
+
+        assertThat(detection.getId()).isNull();
+        assertThat(detection.getGenerateImageId()).isEqualTo(100L);
+        assertThat(detection.getStatus()).isEqualTo(DetectionStatus.RUNNING);
+        assertThat(detection.getAttemptCount()).isEqualTo(1);
+        assertThat(detection.getClaimedAt()).isEqualTo(CLAIMED_AT);
+        assertThat(detection.isFinished()).isFalse();
+    }
 
     @Test
     @DisplayName("가구가 1개 이상이면 DONE 으로 끝난다")
@@ -42,6 +56,16 @@ class ImageDetectionTest {
 
         assertThat(detection.getStatus()).isEqualTo(DetectionStatus.FAILED);
         assertThat(detection.getFailureReason()).isEqualTo("GEMINI_TIMEOUT");
+    }
+
+    @Test
+    @DisplayName("실패 사유가 컬럼 길이보다 길면 잘라서 남긴다")
+    void truncatesLongFailureReason() {
+        ImageDetection detection = running(1);
+
+        detection.fail("x".repeat(ImageDetection.FAILURE_REASON_MAX_LENGTH + 100));
+
+        assertThat(detection.getFailureReason()).hasSize(ImageDetection.FAILURE_REASON_MAX_LENGTH);
     }
 
     @Test
@@ -87,6 +111,30 @@ class ImageDetectionTest {
         detection.completeWith(1);
 
         assertThat(detection.canBeReclaimed(CLAIMED_AT.plusMinutes(10))).isFalse();
+    }
+
+    @Test
+    @DisplayName("마지막 시도까지 2분 넘게 멈췄으면 버려진 작업으로 본다")
+    void isAbandonedWhenLastAttemptIsStale() {
+        ImageDetection detection = running(ImageDetection.MAX_ATTEMPTS);
+
+        assertThat(detection.isAbandoned(CLAIMED_AT.plusMinutes(2).plusSeconds(1))).isTrue();
+    }
+
+    @Test
+    @DisplayName("시도 횟수가 남았거나 아직 2분이 안 됐으면 버려진 작업이 아니다")
+    void isNotAbandonedWhenRetryIsPossibleOrStillFresh() {
+        assertThat(running(1).isAbandoned(CLAIMED_AT.plusMinutes(10))).isFalse();
+        assertThat(running(ImageDetection.MAX_ATTEMPTS).isAbandoned(CLAIMED_AT.plusMinutes(2))).isFalse();
+    }
+
+    @Test
+    @DisplayName("끝난 작업은 버려진 작업이 아니다")
+    void isNotAbandonedWhenFinished() {
+        ImageDetection detection = running(ImageDetection.MAX_ATTEMPTS);
+        detection.fail("GEMINI_TIMEOUT");
+
+        assertThat(detection.isAbandoned(CLAIMED_AT.plusMinutes(10))).isFalse();
     }
 
     private ImageDetection running(int attemptCount) {

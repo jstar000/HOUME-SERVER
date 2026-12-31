@@ -10,6 +10,9 @@ import java.time.LocalDateTime;
  *
  * <p>이미지 한 장에 감지 작업은 하나만 존재한다. 작업을 차지(점유)한 요청만 유료 외부 호출을 실행하고,
  * 상태 전이 규칙(RUNNING → DONE/EMPTY/FAILED)과 재시도 가능 조건을 이 모델이 소유한다.
+ *
+ * <p>시도 횟수(attemptCount)는 "지금 이 작업의 주인이 누구인가"를 가리는 표식으로도 쓴다.
+ * 멈춘 줄 알고 다른 요청이 이어받으면 횟수가 올라가므로, 뒤늦게 끝난 이전 시도의 결과는 저장되지 않는다.
  */
 @Getter
 public class ImageDetection {
@@ -18,6 +21,7 @@ public class ImageDetection {
     public static final int MAX_ATTEMPTS = 2;
     /** 이 시간보다 오래 RUNNING 이면 작업이 멈춘 것으로 보고 다시 점유할 수 있다. */
     public static final Duration STALE_AFTER = Duration.ofMinutes(2);
+    public static final int FAILURE_REASON_MAX_LENGTH = 500;
 
     private final Long id;
     private final Long generateImageId;
@@ -38,6 +42,11 @@ public class ImageDetection {
         this.failureReason = failureReason;
     }
 
+    /** 새로 점유한 작업 (아직 영속화 전이므로 id 없음). RUNNING, 시도 1회로 시작한다. */
+    public static ImageDetection claim(Long generateImageId, String model, LocalDateTime now) {
+        return new ImageDetection(null, generateImageId, DetectionStatus.RUNNING, model, 1, now, null);
+    }
+
     /** 영속 데이터로부터 재구성 (infra 어댑터 전용). */
     public static ImageDetection reconstitute(Long id, Long generateImageId, DetectionStatus status, String model,
                                               int attemptCount, LocalDateTime claimedAt, String failureReason) {
@@ -55,22 +64,33 @@ public class ImageDetection {
         this.status = itemCount > 0 ? DetectionStatus.DONE : DetectionStatus.EMPTY;
     }
 
-    /** RUNNING → FAILED. */
+    /** RUNNING → FAILED. 사유는 컬럼 길이에 맞춰 자른다. */
     public void fail(String reason) {
         requireRunning();
         this.status = DetectionStatus.FAILED;
-        this.failureReason = reason;
+        this.failureReason = reason != null && reason.length() > FAILURE_REASON_MAX_LENGTH
+                ? reason.substring(0, FAILURE_REASON_MAX_LENGTH)
+                : reason;
     }
 
     /** 멈춘 작업이고 시도 횟수가 남아 있으면 다시 점유할 수 있다. */
     public boolean canBeReclaimed(LocalDateTime now) {
-        return status == DetectionStatus.RUNNING
-                && claimedAt.isBefore(staleThreshold(now))
-                && attemptCount < MAX_ATTEMPTS;
+        return isStale(now) && attemptCount < MAX_ATTEMPTS;
+    }
+
+    /**
+     * 마지막 시도까지 멈춘 작업. 더는 아무도 이어받지 않으므로 RUNNING 으로 남아 있어도 실패로 취급해야 한다.
+     */
+    public boolean isAbandoned(LocalDateTime now) {
+        return isStale(now) && attemptCount >= MAX_ATTEMPTS;
     }
 
     public boolean isFinished() {
         return status != DetectionStatus.RUNNING;
+    }
+
+    private boolean isStale(LocalDateTime now) {
+        return status == DetectionStatus.RUNNING && claimedAt.isBefore(staleThreshold(now));
     }
 
     private void requireRunning() {
