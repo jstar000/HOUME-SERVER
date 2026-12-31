@@ -14,6 +14,7 @@ import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import or.sopt.houme.detection.domain.DetectedItem;
 import or.sopt.houme.global.entity.BaseEntity;
 
 @Entity
@@ -39,10 +40,10 @@ public class DetectedItemJpaEntity extends BaseEntity {
     @Column(name = "item_index", nullable = false)
     private int itemIndex;
 
-    @Column(nullable = false)
+    @Column(nullable = false, length = DetectedItem.LABEL_MAX_LENGTH)
     private String label;
 
-    @Column(name = "furniture_type", length = 50)
+    @Column(name = "furniture_type", length = DetectedItem.FURNITURE_TYPE_MAX_LENGTH)
     private String furnitureType;
 
     @Column(name = "box_y_min", nullable = false)
