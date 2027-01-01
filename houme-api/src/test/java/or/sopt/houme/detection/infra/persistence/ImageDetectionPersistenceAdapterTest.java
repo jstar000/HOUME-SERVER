@@ -1,5 +1,6 @@
 package or.sopt.houme.detection.infra.persistence;
 
+import jakarta.persistence.Table;
 import or.sopt.houme.detection.domain.BoundingBox;
 import or.sopt.houme.detection.domain.DetectedItem;
 import or.sopt.houme.detection.domain.DetectionStatus;
@@ -123,6 +124,31 @@ class ImageDetectionPersistenceAdapterTest {
         assertThatThrownBy(() -> imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, tooLongModel, NOW))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(detectionRepository.count()).isZero();
+    }
+
+    @Test
+    @DisplayName("같은 이미지의 행이 이미 있을 때 101자 모델 이름으로 점유하면 빈 값이 아니라 예외를 낸다")
+    void doesNotHideOtherConstraintViolationsWhenRowAlreadyExists() {
+        imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, MODEL, NOW);
+        String tooLongModel = "m".repeat(101);
+
+        assertThatThrownBy(() -> imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, tooLongModel, NOW.plusSeconds(1)))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(detectionRepository.count()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("어댑터가 확인하는 유니크 제약 이름은 엔티티 선언과 일치한다")
+    void uniqueConstraintNameMatchesEntityAnnotation() {
+        Table table = ImageDetectionJpaEntity.class.getAnnotation(Table.class);
+
+        assertThat(table).isNotNull();
+        assertThat(table.uniqueConstraints())
+                .anySatisfy(constraint -> {
+                    assertThat(constraint.name())
+                            .isEqualTo(ImageDetectionPersistenceAdapter.UNIQUE_GENERATE_IMAGE_CONSTRAINT);
+                    assertThat(constraint.columnNames()).containsExactly("generate_image_id");
+                });
     }
 
     @Test

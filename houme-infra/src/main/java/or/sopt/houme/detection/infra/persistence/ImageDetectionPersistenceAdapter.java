@@ -7,6 +7,7 @@ import or.sopt.houme.detection.domain.DetectedItem;
 import or.sopt.houme.detection.domain.DetectionStatus;
 import or.sopt.houme.detection.domain.ImageDetection;
 import or.sopt.houme.detection.domain.port.out.ImageDetectionPort;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -22,6 +23,8 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
 
+    static final String UNIQUE_GENERATE_IMAGE_CONSTRAINT = "uk_generate_image_detections_generate_image_id";
+
     private final ImageDetectionJpaRepository detectionRepository;
     private final DetectedItemJpaRepository itemRepository;
 
@@ -36,8 +39,8 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
         try {
             return Optional.of(toDomain(detectionRepository.saveAndFlush(ImageDetectionJpaEntity.from(claimed))));
         } catch (DataIntegrityViolationException e) {
-            // 길이 초과·null 같은 다른 제약 위반도 같은 예외로 오므로, 실제로 행이 있을 때만 "이미 점유됨"으로 본다.
-            if (detectionRepository.findByGenerateImageId(generateImageId).isEmpty()) {
+            // 길이 초과·null 같은 다른 제약 위반도 같은 예외로 오므로, generate_image_id 유니크 제약 위반일 때만 "이미 점유됨"으로 본다.
+            if (!isDuplicateGenerateImageConstraintViolation(e)) {
                 throw e;
             }
             log.debug("가구 감지 작업이 이미 존재함: generateImageId={}", generateImageId);
@@ -94,6 +97,17 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
         ImageDetectionJpaEntity owner = detectionRepository.getReferenceById(detection.getId());
         itemRepository.saveAll(items.stream().map(item -> toEntity(owner, item)).toList());
         return true;
+    }
+
+    private boolean isDuplicateGenerateImageConstraintViolation(DataIntegrityViolationException exception) {
+        Throwable current = exception;
+        while (current != null) {
+            if (current instanceof ConstraintViolationException constraintViolationException) {
+                return UNIQUE_GENERATE_IMAGE_CONSTRAINT.equals(constraintViolationException.getConstraintName());
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     @Override
