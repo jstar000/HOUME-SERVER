@@ -22,13 +22,15 @@ import java.time.LocalDateTime;
 @Table(
         name = "generate_image_detections",
         uniqueConstraints = @UniqueConstraint(
-                name = "uk_generate_image_detections_generate_image_id",
+                name = ImageDetectionJpaEntity.UNIQUE_GENERATE_IMAGE_CONSTRAINT,
                 columnNames = "generate_image_id"
         )
 )
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ImageDetectionJpaEntity extends BaseEntity {
+
+    static final String UNIQUE_GENERATE_IMAGE_CONSTRAINT = "uk_generate_image_detections_generate_image_id";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

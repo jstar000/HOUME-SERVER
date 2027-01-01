@@ -28,13 +28,12 @@ public interface ImageDetectionJpaRepository extends JpaRepository<ImageDetectio
                    d.attemptCount = d.attemptCount + 1,
                    d.updatedAt = :now
              WHERE d.generateImageId = :generateImageId
-               AND d.status = :running
+               AND d.status = or.sopt.houme.detection.domain.DetectionStatus.RUNNING
                AND d.claimedAt < :staleBefore
                AND d.attemptCount < :maxAttempts
             """)
     int reclaimStale(@Param("generateImageId") Long generateImageId,
                      @Param("model") String model,
-                     @Param("running") DetectionStatus running,
                      @Param("staleBefore") LocalDateTime staleBefore,
                      @Param("maxAttempts") int maxAttempts,
                      @Param("now") LocalDateTime now);
@@ -50,12 +49,11 @@ public interface ImageDetectionJpaRepository extends JpaRepository<ImageDetectio
                    d.failureReason = :failureReason,
                    d.updatedAt = :now
              WHERE d.id = :id
-               AND d.status = :running
+               AND d.status = or.sopt.houme.detection.domain.DetectionStatus.RUNNING
                AND d.attemptCount = :attemptCount
             """)
     int finishIfOwner(@Param("id") Long id,
                       @Param("attemptCount") int attemptCount,
-                      @Param("running") DetectionStatus running,
                       @Param("status") DetectionStatus status,
                       @Param("failureReason") String failureReason,
                       @Param("now") LocalDateTime now);

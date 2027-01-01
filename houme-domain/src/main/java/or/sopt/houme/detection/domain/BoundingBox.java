@@ -32,7 +32,7 @@ public record BoundingBox(int yMin, int xMin, int yMax, int xMax) {
                 && yMin < yMax && xMin < xMax;
     }
 
-    private static boolean inRange(int value) {
+    static boolean inRange(int value) {
         return value >= MIN && value <= MAX;
     }
 }

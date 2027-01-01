@@ -58,13 +58,9 @@ public record DetectedItem(
                 && label != null && !label.isBlank() && label.length() <= LABEL_MAX_LENGTH
                 && (furnitureType == null || (!furnitureType.isBlank() && furnitureType.length() <= FURNITURE_TYPE_MAX_LENGTH))
                 && box != null
-                && inRange(dotY) && inRange(dotX)
+                && BoundingBox.inRange(dotY) && BoundingBox.inRange(dotX)
                 && cropEmbedding != null && !cropEmbedding.isEmpty()
                 && cropEmbedding.stream().allMatch(value -> value != null && Double.isFinite(value));
-    }
-
-    private static boolean inRange(int value) {
-        return value >= BoundingBox.MIN && value <= BoundingBox.MAX;
     }
 
     private static String normalizeType(String furnitureType) {
@@ -79,7 +75,7 @@ public record DetectedItem(
         return value.replace("\0", "");
     }
 
-    private static String truncate(String value, int maxLength) {
+    static String truncate(String value, int maxLength) {
         return value.length() <= maxLength ? value : value.substring(0, maxLength);
     }
 }

@@ -4,6 +4,7 @@ import lombok.Getter;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 생성 이미지 한 장에 대한 가구 감지 작업. JPA 어노테이션이 없는 순수 도메인 모델이다.
@@ -68,10 +69,20 @@ public class ImageDetection {
     public void fail(String reason) {
         requireRunning();
         this.status = DetectionStatus.FAILED;
-        String cleaned = reason == null ? null : DetectedItem.removeNul(reason);
-        this.failureReason = cleaned != null && cleaned.length() > FAILURE_REASON_MAX_LENGTH
-                ? cleaned.substring(0, FAILURE_REASON_MAX_LENGTH)
-                : cleaned;
+        this.failureReason = reason == null
+                ? null
+                : DetectedItem.truncate(DetectedItem.removeNul(reason), FAILURE_REASON_MAX_LENGTH);
+    }
+
+    /** 끝난 작업이고, 가구가 DONE 일 때만 하나 이상 있어야 결과로 저장할 수 있다. */
+    public void requireSavableWith(List<DetectedItem> items) {
+        if (!isFinished()) {
+            throw new IllegalStateException("끝나지 않은 감지 작업의 결과는 저장할 수 없습니다. id=" + id);
+        }
+        if ((status == DetectionStatus.DONE) == items.isEmpty()) {
+            throw new IllegalStateException("가구는 DONE 일 때만, 하나 이상 저장할 수 있습니다. status=%s, items=%d"
+                    .formatted(status, items.size()));
+        }
     }
 
     /** 멈춘 작업이고 시도 횟수가 남아 있으면 다시 점유할 수 있다. */

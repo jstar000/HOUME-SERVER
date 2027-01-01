@@ -4,8 +4,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @DisplayName("가구 감지 작업의 상태 전이와 재점유 규칙")
@@ -76,6 +78,24 @@ class ImageDetectionTest {
         detection.fail("bad\0 response");
 
         assertThat(detection.getFailureReason()).isEqualTo("bad response");
+    }
+
+    @Test
+    @DisplayName("끝나지 않았거나, DONE 인데 가구가 없거나, DONE 이 아닌데 가구가 있으면 결과로 저장할 수 없다")
+    void requiresItemsToMatchStatus() {
+        List<DetectedItem> items = List.of(new DetectedItem(null, 0, "소파", "소파",
+                new BoundingBox(400, 100, 900, 600), 650, 350, List.of(0.5)));
+        ImageDetection running = running(1);
+        ImageDetection done = running(1);
+        done.completeWith(1);
+        ImageDetection empty = running(1);
+        empty.completeWith(0);
+
+        assertThatThrownBy(() -> running.requireSavableWith(items)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> done.requireSavableWith(List.of())).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> empty.requireSavableWith(items)).isInstanceOf(IllegalStateException.class);
+        assertThatCode(() -> done.requireSavableWith(items)).doesNotThrowAnyException();
+        assertThatCode(() -> empty.requireSavableWith(List.of())).doesNotThrowAnyException();
     }
 
     @Test

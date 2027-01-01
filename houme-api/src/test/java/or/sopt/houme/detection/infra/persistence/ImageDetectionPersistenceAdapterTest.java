@@ -2,7 +2,6 @@ package or.sopt.houme.detection.infra.persistence;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
-import jakarta.persistence.Table;
 import or.sopt.houme.detection.domain.BoundingBox;
 import or.sopt.houme.detection.domain.DetectedItem;
 import or.sopt.houme.detection.domain.DetectionStatus;
@@ -148,20 +147,6 @@ class ImageDetectionPersistenceAdapterTest {
         assertThatThrownBy(() -> imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, tooLongModel, NOW.plusSeconds(1)))
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(detectionRepository.count()).isEqualTo(1);
-    }
-
-    @Test
-    @DisplayName("어댑터가 확인하는 유니크 제약 이름은 엔티티 선언과 일치한다")
-    void uniqueConstraintNameMatchesEntityAnnotation() {
-        Table table = ImageDetectionJpaEntity.class.getAnnotation(Table.class);
-
-        assertThat(table).isNotNull();
-        assertThat(table.uniqueConstraints())
-                .anySatisfy(constraint -> {
-                    assertThat(constraint.name())
-                            .isEqualTo(ImageDetectionPersistenceAdapter.UNIQUE_GENERATE_IMAGE_CONSTRAINT);
-                    assertThat(constraint.columnNames()).containsExactly("generate_image_id");
-                });
     }
 
     @Test

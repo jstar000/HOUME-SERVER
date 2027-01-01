@@ -5,7 +5,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import or.sopt.houme.detection.domain.BoundingBox;
 import or.sopt.houme.detection.domain.DetectedItem;
-import or.sopt.houme.detection.domain.DetectionStatus;
 import or.sopt.houme.detection.domain.ImageDetection;
 import or.sopt.houme.detection.domain.port.out.ImageDetectionPort;
 import org.hibernate.Hibernate;
@@ -24,8 +23,6 @@ import java.util.Optional;
 @Component
 @RequiredArgsConstructor
 public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
-
-    static final String UNIQUE_GENERATE_IMAGE_CONSTRAINT = "uk_generate_image_detections_generate_image_id";
 
     private final ImageDetectionJpaRepository detectionRepository;
     private final DetectedItemJpaRepository itemRepository;
@@ -61,7 +58,6 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
         int updated = detectionRepository.reclaimStale(
                 generateImageId,
                 model,
-                DetectionStatus.RUNNING,
                 ImageDetection.staleThreshold(now),
                 ImageDetection.MAX_ATTEMPTS,
                 now
@@ -82,18 +78,11 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
     @Override
     @Transactional
     public boolean saveResultIfOwner(ImageDetection detection, List<DetectedItem> items, LocalDateTime now) {
-        if (!detection.isFinished()) {
-            throw new IllegalStateException("끝나지 않은 감지 작업의 결과는 저장할 수 없습니다. id=" + detection.getId());
-        }
-        if ((detection.getStatus() == DetectionStatus.DONE) == items.isEmpty()) {
-            throw new IllegalStateException("가구는 DONE 일 때만, 하나 이상 저장할 수 있습니다. status=%s, items=%d"
-                    .formatted(detection.getStatus(), items.size()));
-        }
+        detection.requireSavableWith(items);
 
         int updated = detectionRepository.finishIfOwner(
                 detection.getId(),
                 detection.getAttemptCount(),
-                DetectionStatus.RUNNING,
                 detection.getStatus(),
                 detection.getFailureReason(),
                 now
@@ -117,7 +106,7 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
         Throwable current = exception;
         while (current != null) {
             if (current instanceof ConstraintViolationException constraintViolationException) {
-                return UNIQUE_GENERATE_IMAGE_CONSTRAINT.equals(constraintViolationException.getConstraintName());
+                return ImageDetectionJpaEntity.UNIQUE_GENERATE_IMAGE_CONSTRAINT.equals(constraintViolationException.getConstraintName());
             }
             current = current.getCause();
         }
