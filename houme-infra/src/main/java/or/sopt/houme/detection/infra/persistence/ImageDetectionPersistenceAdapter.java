@@ -57,15 +57,21 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
      */
     @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public Optional<ImageDetection> reclaimStale(Long generateImageId, LocalDateTime now) {
+    public Optional<ImageDetection> reclaimStale(Long generateImageId, String model, LocalDateTime now) {
         int updated = detectionRepository.reclaimStale(
                 generateImageId,
+                model,
                 DetectionStatus.RUNNING,
                 ImageDetection.staleThreshold(now),
                 ImageDetection.MAX_ATTEMPTS,
                 now
         );
-        return updated == 1 ? findByGenerateImageId(generateImageId) : Optional.empty();
+        if (updated == 0) {
+            return Optional.empty();
+        }
+        // 이미 로드된 감지 엔티티가 있으면 UPDATE 이전 값을 돌려주므로, 그 엔티티만 떼어 내고 다시 읽는다.
+        detectionRepository.findByGenerateImageId(generateImageId).ifPresent(entityManager::detach);
+        return findByGenerateImageId(generateImageId);
     }
 
     @Override
@@ -79,8 +85,9 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
         if (!detection.isFinished()) {
             throw new IllegalStateException("끝나지 않은 감지 작업의 결과는 저장할 수 없습니다. id=" + detection.getId());
         }
-        if (detection.getStatus() != DetectionStatus.DONE && !items.isEmpty()) {
-            throw new IllegalStateException("DONE 이 아닌 감지 작업에는 가구를 저장할 수 없습니다. status=" + detection.getStatus());
+        if ((detection.getStatus() == DetectionStatus.DONE) == items.isEmpty()) {
+            throw new IllegalStateException("가구는 DONE 일 때만, 하나 이상 저장할 수 있습니다. status=%s, items=%d"
+                    .formatted(detection.getStatus(), items.size()));
         }
 
         int updated = detectionRepository.finishIfOwner(
@@ -92,7 +99,7 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
                 now
         );
         if (updated == 0) {
-            log.info("다른 요청이 이어받은 가구 감지 작업이라 결과를 버림: detectionId={}, attemptCount={}",
+            log.info("이미 끝났거나 다른 요청이 이어받은 가구 감지 작업이라 결과를 버림: detectionId={}, attemptCount={}",
                     detection.getId(), detection.getAttemptCount());
             return false;
         }

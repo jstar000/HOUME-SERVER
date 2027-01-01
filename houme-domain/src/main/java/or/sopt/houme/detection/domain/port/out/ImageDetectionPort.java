@@ -31,9 +31,10 @@ public interface ImageDetectionPort {
      * <p>호출자가 이미 DB 커넥션을 잡은 트랜잭션 안에서 부르면 커넥션이 하나 더 필요해
      * 동시 요청이 몰릴 때 풀이 고갈될 수 있으므로, 트랜잭션 밖에서 호출한다.
      *
+     * @param model 이번 시도에서 쓸 모델. 첫 시도와 다를 수 있으므로 작업에 다시 기록한다
      * @return 이 호출이 차지했으면 시도 횟수가 올라간 작업. 조건에 맞지 않거나 다른 요청이 먼저 차지했으면 빈 값
      */
-    Optional<ImageDetection> reclaimStale(Long generateImageId, LocalDateTime now);
+    Optional<ImageDetection> reclaimStale(Long generateImageId, String model, LocalDateTime now);
 
     Optional<ImageDetection> findByGenerateImageId(Long generateImageId);
 
@@ -42,8 +43,8 @@ public interface ImageDetectionPort {
      * 이 작업을 아직 차지하고 있을 때만(RUNNING 이고 시도 횟수가 같을 때만) 저장한다.
      *
      * @param detection completeWith/fail 로 끝낸 작업
-     * @param items     DONE 일 때의 가구 목록. 그 밖의 상태에서는 빈 목록
-     * @return 저장했으면 true. 그사이 다른 요청이 이어받았으면 아무것도 저장하지 않고 false
+     * @param items     DONE 이면 하나 이상, 그 밖의 상태에서는 빈 목록
+     * @return 저장했으면 true. 그사이 다른 요청이 이어받았거나 이미 끝난 작업이면 아무것도 저장하지 않고 false
      */
     boolean saveResultIfOwner(ImageDetection detection, List<DetectedItem> items, LocalDateTime now);
 

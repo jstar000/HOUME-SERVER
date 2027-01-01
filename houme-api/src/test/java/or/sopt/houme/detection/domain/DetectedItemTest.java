@@ -70,11 +70,37 @@ class DetectedItemTest {
     }
 
     @Test
-    @DisplayName("유형이 컬럼 길이보다 길거나 순번이 음수면 만들지 않는다")
-    void rejectsTooLongTypeOrNegativeIndex() {
+    @DisplayName("임베딩에 NaN 이나 무한대가 섞여 있으면 만들지 않는다")
+    void rejectsNonFiniteEmbedding() {
+        assertThat(DetectedItem.of(0, "소파", "소파", BOX, 650, 350, List.of(0.5, Double.NaN))).isEmpty();
+        assertThat(DetectedItem.of(0, "소파", "소파", BOX, 650, 350, List.of(0.5, Double.POSITIVE_INFINITY))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("유형이 컬럼 길이보다 길면 가구는 살리고 유형만 없는 것으로 본다")
+    void dropsOnlyTooLongType() {
         String longType = "가".repeat(DetectedItem.FURNITURE_TYPE_MAX_LENGTH + 1);
 
-        assertThat(DetectedItem.of(0, "소파", longType, BOX, 650, 350, EMBEDDING)).isEmpty();
+        Optional<DetectedItem> item = DetectedItem.of(0, "소파", longType, BOX, 650, 350, EMBEDDING);
+
+        assertThat(item).isPresent();
+        assertThat(item.get().furnitureType()).isNull();
+    }
+
+    @Test
+    @DisplayName("PostgreSQL 이 저장하지 못하는 NUL 문자는 이름과 유형에서 뺀다")
+    void removesNulCharacters() {
+        Optional<DetectedItem> item = DetectedItem.of(0, "베이지\0 소파", "소파\0", BOX, 650, 350, EMBEDDING);
+
+        assertThat(item).isPresent();
+        assertThat(item.get().label()).isEqualTo("베이지 소파");
+        assertThat(item.get().furnitureType()).isEqualTo("소파");
+        assertThat(DetectedItem.of(0, "\0", "소파", BOX, 650, 350, EMBEDDING)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("순번이 음수면 만들지 않는다")
+    void rejectsNegativeIndex() {
         assertThat(DetectedItem.of(-1, "소파", "소파", BOX, 650, 350, EMBEDDING)).isEmpty();
     }
 

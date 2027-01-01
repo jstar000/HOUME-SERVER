@@ -69,6 +69,16 @@ class ImageDetectionTest {
     }
 
     @Test
+    @DisplayName("PostgreSQL 이 저장하지 못하는 NUL 문자는 실패 사유에서 뺀다")
+    void removesNulFromFailureReason() {
+        ImageDetection detection = running(1);
+
+        detection.fail("bad\0 response");
+
+        assertThat(detection.getFailureReason()).isEqualTo("bad response");
+    }
+
+    @Test
     @DisplayName("이미 끝난 작업은 다시 끝낼 수 없다")
     void cannotFinishTwice() {
         ImageDetection detection = running(1);

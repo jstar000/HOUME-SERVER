@@ -17,12 +17,14 @@ public interface ImageDetectionJpaRepository extends JpaRepository<ImageDetectio
     /**
      * 멈춘 작업을 다시 차지한다. 조건 확인과 갱신이 UPDATE 한 문장이라, 동시에 여러 요청이 와도 한 요청만 1을 돌려받는다.
      * 벌크 UPDATE 는 감사 필드를 갱신하지 않으므로 updatedAt 도 직접 넣는다.
+     * OSIV 로 요청 전체가 영속성 컨텍스트를 함께 쓸 수 있어 {@code clearAutomatically} 는 켜지 않는다.
      */
     @Transactional
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("""
             UPDATE ImageDetectionJpaEntity d
-               SET d.claimedAt = :now,
+               SET d.model = :model,
+                   d.claimedAt = :now,
                    d.attemptCount = d.attemptCount + 1,
                    d.updatedAt = :now
              WHERE d.generateImageId = :generateImageId
@@ -31,6 +33,7 @@ public interface ImageDetectionJpaRepository extends JpaRepository<ImageDetectio
                AND d.attemptCount < :maxAttempts
             """)
     int reclaimStale(@Param("generateImageId") Long generateImageId,
+                     @Param("model") String model,
                      @Param("running") DetectionStatus running,
                      @Param("staleBefore") LocalDateTime staleBefore,
                      @Param("maxAttempts") int maxAttempts,

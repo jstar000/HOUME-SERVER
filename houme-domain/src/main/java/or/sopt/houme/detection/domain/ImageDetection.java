@@ -64,13 +64,14 @@ public class ImageDetection {
         this.status = itemCount > 0 ? DetectionStatus.DONE : DetectionStatus.EMPTY;
     }
 
-    /** RUNNING → FAILED. 사유는 컬럼 길이에 맞춰 자른다. */
+    /** RUNNING → FAILED. 사유는 NUL 문자를 빼고 컬럼 길이에 맞춰 자른다. */
     public void fail(String reason) {
         requireRunning();
         this.status = DetectionStatus.FAILED;
-        this.failureReason = reason != null && reason.length() > FAILURE_REASON_MAX_LENGTH
-                ? reason.substring(0, FAILURE_REASON_MAX_LENGTH)
-                : reason;
+        String cleaned = reason == null ? null : DetectedItem.removeNul(reason);
+        this.failureReason = cleaned != null && cleaned.length() > FAILURE_REASON_MAX_LENGTH
+                ? cleaned.substring(0, FAILURE_REASON_MAX_LENGTH)
+                : cleaned;
     }
 
     /** 멈춘 작업이고 시도 횟수가 남아 있으면 다시 점유할 수 있다. */

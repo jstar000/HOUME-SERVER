@@ -1,5 +1,7 @@
 package or.sopt.houme.detection.infra.persistence;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Table;
 import or.sopt.houme.detection.domain.BoundingBox;
 import or.sopt.houme.detection.domain.DetectedItem;
@@ -18,10 +20,12 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.orm.jpa.EntityManagerHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
@@ -72,6 +76,9 @@ class ImageDetectionPersistenceAdapterTest {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
 
     @AfterEach
     void cleanUp() {
@@ -191,7 +198,7 @@ class ImageDetectionPersistenceAdapterTest {
         imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, MODEL, NOW);
         LocalDateTime later = NOW.plusMinutes(3);
 
-        Optional<ImageDetection> reclaimed = imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, later);
+        Optional<ImageDetection> reclaimed = imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, MODEL, later);
 
         assertThat(reclaimed).isPresent();
         assertThat(reclaimed.get().getStatus()).isEqualTo(DetectionStatus.RUNNING);
@@ -200,11 +207,22 @@ class ImageDetectionPersistenceAdapterTest {
     }
 
     @Test
+    @DisplayName("다른 모델로 이어받으면 작업에 이번 시도의 모델이 기록된다")
+    void reclaimRecordsModelOfCurrentAttempt() {
+        imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, MODEL, NOW);
+
+        ImageDetection reclaimed = imageDetectionPort
+                .reclaimStale(GENERATE_IMAGE_ID, "other-model", NOW.plusMinutes(3)).orElseThrow();
+
+        assertThat(reclaimed.getModel()).isEqualTo("other-model");
+    }
+
+    @Test
     @DisplayName("멈춘 작업을 동시에 이어받으려 하면 정확히 한 요청만 성공한다")
     void onlyOneConcurrentReclaimSucceeds() throws Exception {
         imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, MODEL, NOW);
 
-        int succeeded = countSuccesses(() -> imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, NOW.plusMinutes(3)));
+        int succeeded = countSuccesses(() -> imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, MODEL, NOW.plusMinutes(3)));
 
         assertThat(succeeded).isEqualTo(1);
         assertThat(imageDetectionPort.findByGenerateImageId(GENERATE_IMAGE_ID).orElseThrow().getAttemptCount())
@@ -216,7 +234,7 @@ class ImageDetectionPersistenceAdapterTest {
     void doesNotReclaimFreshDetection() {
         imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, MODEL, NOW);
 
-        Optional<ImageDetection> reclaimed = imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, NOW.plusMinutes(2));
+        Optional<ImageDetection> reclaimed = imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, MODEL, NOW.plusMinutes(2));
 
         assertThat(reclaimed).isEmpty();
         assertThat(imageDetectionPort.findByGenerateImageId(GENERATE_IMAGE_ID).orElseThrow().getAttemptCount())
@@ -227,9 +245,9 @@ class ImageDetectionPersistenceAdapterTest {
     @DisplayName("최대 시도 횟수에 도달한 작업은 다시 점유할 수 없다")
     void doesNotReclaimAfterMaxAttempts() {
         imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, MODEL, NOW);
-        assertThat(imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, NOW.plusMinutes(3))).isPresent();
+        assertThat(imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, MODEL, NOW.plusMinutes(3))).isPresent();
 
-        Optional<ImageDetection> reclaimedAgain = imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, NOW.plusMinutes(10));
+        Optional<ImageDetection> reclaimedAgain = imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, MODEL, NOW.plusMinutes(10));
 
         assertThat(reclaimedAgain).isEmpty();
         assertThat(imageDetectionPort.findByGenerateImageId(GENERATE_IMAGE_ID).orElseThrow().getAttemptCount())
@@ -243,14 +261,41 @@ class ImageDetectionPersistenceAdapterTest {
         detection.completeWith(0);
         imageDetectionPort.saveResultIfOwner(detection, List.of(), NOW.plusSeconds(5));
 
-        assertThat(imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, NOW.plusMinutes(10))).isEmpty();
+        assertThat(imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, MODEL, NOW.plusMinutes(10))).isEmpty();
     }
 
     @Test
     @DisplayName("없는 이미지의 작업은 조회되지 않고 다시 점유도 되지 않는다")
     void unknownImageHasNoDetection() {
         assertThat(imageDetectionPort.findByGenerateImageId(GENERATE_IMAGE_ID)).isEmpty();
-        assertThat(imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, NOW)).isEmpty();
+        assertThat(imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, MODEL, NOW)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("요청 전체가 영속성 컨텍스트 하나를 쓸 때(OSIV) 다시 점유해도 다른 엔티티는 관리 상태로 남고 새 시도 횟수가 보인다")
+    void reclaimKeepsOtherEntitiesManagedUnderOpenEntityManagerInView() {
+        imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, MODEL, NOW);
+        Long tagId = tagRepository.saveAndFlush(
+                TagJpaEntity.forInsert("detection_test_tag", 910_001, "감지테스트태그", "initial prompt")).getId();
+
+        try (EntityManager requestEntityManager = entityManagerFactory.createEntityManager()) {
+            TransactionSynchronizationManager.bindResource(entityManagerFactory, new EntityManagerHolder(requestEntityManager));
+            try {
+                TagJpaEntity loadedTag = tagRepository.findById(tagId).orElseThrow();
+                assertThat(imageDetectionPort.findByGenerateImageId(GENERATE_IMAGE_ID).orElseThrow().getAttemptCount())
+                        .isEqualTo(1);
+
+                Optional<ImageDetection> reclaimed = imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, MODEL, NOW.plusMinutes(3));
+
+                assertThat(reclaimed).isPresent();
+                assertThat(reclaimed.get().getAttemptCount()).isEqualTo(2);
+                assertThat(requestEntityManager.contains(loadedTag)).isTrue();
+            } finally {
+                TransactionSynchronizationManager.unbindResource(entityManagerFactory);
+            }
+        } finally {
+            tagRepository.deleteById(tagId);
+        }
     }
 
     // ===== 결과 저장 =====
@@ -330,7 +375,7 @@ class ImageDetectionPersistenceAdapterTest {
     @DisplayName("다른 요청이 이어받은 뒤 늦게 끝난 이전 시도의 결과는 저장되지 않는다")
     void discardsLateResultAfterReclaim() {
         ImageDetection firstAttempt = imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, MODEL, NOW).orElseThrow();
-        imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, NOW.plusMinutes(3)).orElseThrow();
+        imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, MODEL, NOW.plusMinutes(3)).orElseThrow();
         DetectedItem sofa = new DetectedItem(null, 0, "소파", "소파",
                 new BoundingBox(400, 100, 900, 600), 650, 350, List.of(0.5));
         firstAttempt.completeWith(1);
@@ -348,7 +393,7 @@ class ImageDetectionPersistenceAdapterTest {
     @DisplayName("이어받은 쪽의 결과는 정상 저장된다")
     void savesResultOfReclaimedAttempt() {
         imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, MODEL, NOW);
-        ImageDetection secondAttempt = imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, NOW.plusMinutes(3)).orElseThrow();
+        ImageDetection secondAttempt = imageDetectionPort.reclaimStale(GENERATE_IMAGE_ID, MODEL, NOW.plusMinutes(3)).orElseThrow();
         secondAttempt.completeWith(0);
 
         boolean saved = imageDetectionPort.saveResultIfOwner(secondAttempt, List.of(), NOW.plusMinutes(4));
@@ -393,6 +438,18 @@ class ImageDetectionPersistenceAdapterTest {
 
         assertThatThrownBy(() -> imageDetectionPort.saveResultIfOwner(detection, List.of(), NOW.plusSeconds(30)))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("DONE 인데 가구가 하나도 없으면 저장하지 않고 예외를 낸다")
+    void cannotSaveDoneWithoutItems() {
+        ImageDetection detection = imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, MODEL, NOW).orElseThrow();
+        detection.completeWith(3);
+
+        assertThatThrownBy(() -> imageDetectionPort.saveResultIfOwner(detection, List.of(), NOW.plusSeconds(30)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(imageDetectionPort.findByGenerateImageId(GENERATE_IMAGE_ID).orElseThrow().getStatus())
+                .isEqualTo(DetectionStatus.RUNNING);
     }
 
     @Test

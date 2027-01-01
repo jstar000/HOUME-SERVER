@@ -1,7 +1,6 @@
 package or.sopt.houme.detection.domain;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -40,13 +39,14 @@ public record DetectedItem(
 
     /**
      * 외부(모델 응답, 임베딩 API)에서 받은 값으로 감지 가구를 만든다.
-     * 이름은 앞뒤 공백을 떼고 컬럼 길이에 맞춰 자르며, 빈 유형은 null 로 본다.
+     * 이름은 앞뒤 공백을 떼고 컬럼 길이에 맞춰 자르며, 비었거나 컬럼보다 긴 유형은 null 로 본다.
+     * PostgreSQL 이 저장하지 못하는 NUL 문자는 뺀다.
      * 그래도 저장할 수 없는 값(이름 없음, 상자 없음, 범위 밖 점, 빈 임베딩 등)이면 빈 값을 돌려준다.
      */
     public static Optional<DetectedItem> of(int itemIndex, String label, String furnitureType, BoundingBox box,
                                             int dotY, int dotX, List<Double> cropEmbedding) {
-        String normalizedLabel = label == null ? null : truncate(label.strip(), LABEL_MAX_LENGTH);
-        String normalizedType = furnitureType == null || furnitureType.isBlank() ? null : furnitureType.strip();
+        String normalizedLabel = label == null ? null : truncate(removeNul(label).strip(), LABEL_MAX_LENGTH);
+        String normalizedType = normalizeType(furnitureType);
         return isValid(itemIndex, normalizedLabel, normalizedType, box, dotY, dotX, cropEmbedding)
                 ? Optional.of(new DetectedItem(null, itemIndex, normalizedLabel, normalizedType, box, dotY, dotX, cropEmbedding))
                 : Optional.empty();
@@ -60,11 +60,23 @@ public record DetectedItem(
                 && box != null
                 && inRange(dotY) && inRange(dotX)
                 && cropEmbedding != null && !cropEmbedding.isEmpty()
-                && cropEmbedding.stream().noneMatch(Objects::isNull);
+                && cropEmbedding.stream().allMatch(value -> value != null && Double.isFinite(value));
     }
 
     private static boolean inRange(int value) {
         return value >= BoundingBox.MIN && value <= BoundingBox.MAX;
+    }
+
+    private static String normalizeType(String furnitureType) {
+        if (furnitureType == null) {
+            return null;
+        }
+        String stripped = removeNul(furnitureType).strip();
+        return stripped.isEmpty() || stripped.length() > FURNITURE_TYPE_MAX_LENGTH ? null : stripped;
+    }
+
+    static String removeNul(String value) {
+        return value.replace("\0", "");
     }
 
     private static String truncate(String value, int maxLength) {
