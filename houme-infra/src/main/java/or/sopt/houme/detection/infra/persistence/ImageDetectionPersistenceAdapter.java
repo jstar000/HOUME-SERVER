@@ -1,5 +1,6 @@
 package or.sopt.houme.detection.infra.persistence;
 
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import or.sopt.houme.detection.domain.BoundingBox;
@@ -7,6 +8,7 @@ import or.sopt.houme.detection.domain.DetectedItem;
 import or.sopt.houme.detection.domain.DetectionStatus;
 import or.sopt.houme.detection.domain.ImageDetection;
 import or.sopt.houme.detection.domain.port.out.ImageDetectionPort;
+import org.hibernate.Hibernate;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
@@ -27,6 +29,7 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
 
     private final ImageDetectionJpaRepository detectionRepository;
     private final DetectedItemJpaRepository itemRepository;
+    private final EntityManager entityManager;
 
     /**
      * 유니크 제약(generate_image_id)이 "한 이미지에 작업 하나"를 보장한다.
@@ -95,6 +98,10 @@ public class ImageDetectionPersistenceAdapter implements ImageDetectionPort {
         }
 
         ImageDetectionJpaEntity owner = detectionRepository.getReferenceById(detection.getId());
+        // 벌크 UPDATE 는 영속성 컨텍스트를 비우지 않으므로, 이미 로드된 감지 엔티티만 새로고침해 같은 트랜잭션의 stale 조회를 막는다.
+        if (Hibernate.isInitialized(owner)) {
+            entityManager.refresh(owner);
+        }
         itemRepository.saveAll(items.stream().map(item -> toEntity(owner, item)).toList());
         return true;
     }

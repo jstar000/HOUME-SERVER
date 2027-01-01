@@ -20,11 +20,16 @@ public interface ImageDetectionPort {
      * 이미 다른 요청이 만든 작업이 있으면 빈 값을 돌려준다.
      *
      * <p>유니크 제약 위반을 그 자리에서 확인해야 하므로 즉시 flush 한다.
+     * 호출자가 이미 DB 커넥션을 잡은 트랜잭션 안에서 부르면 커넥션이 하나 더 필요해
+     * 동시 요청이 몰릴 때 풀이 고갈될 수 있으므로, 트랜잭션 밖에서 호출한다.
      */
     Optional<ImageDetection> tryClaimWithFlush(Long generateImageId, String model, LocalDateTime now);
 
     /**
      * 멈춘 작업(오래된 RUNNING, 시도 횟수 남음)을 다시 차지한다. 조건 확인과 갱신을 한 번에 수행한다.
+     *
+     * <p>호출자가 이미 DB 커넥션을 잡은 트랜잭션 안에서 부르면 커넥션이 하나 더 필요해
+     * 동시 요청이 몰릴 때 풀이 고갈될 수 있으므로, 트랜잭션 밖에서 호출한다.
      *
      * @return 이 호출이 차지했으면 시도 횟수가 올라간 작업. 조건에 맞지 않거나 다른 요청이 먼저 차지했으면 빈 값
      */

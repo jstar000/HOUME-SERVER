@@ -7,6 +7,9 @@ import or.sopt.houme.detection.domain.DetectionStatus;
 import or.sopt.houme.detection.domain.ImageDetection;
 import or.sopt.houme.detection.domain.port.out.ImageDetectionPort;
 import or.sopt.houme.global.config.QuerydslConfig;
+import or.sopt.houme.tag.infra.persistence.TagJpaEntity;
+import or.sopt.houme.tag.infra.persistence.TagJpaRepository;
+import org.hibernate.Hibernate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -63,6 +66,9 @@ class ImageDetectionPersistenceAdapterTest {
 
     @Autowired
     private DetectedItemJpaRepository itemRepository;
+
+    @Autowired
+    private TagJpaRepository tagRepository;
 
     @Autowired
     private PlatformTransactionManager transactionManager;
@@ -387,6 +393,59 @@ class ImageDetectionPersistenceAdapterTest {
 
         assertThatThrownBy(() -> imageDetectionPort.saveResultIfOwner(detection, List.of(), NOW.plusSeconds(30)))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    @DisplayName("바깥 트랜잭션에서 다른 엔티티를 조회한 뒤 saveResultIfOwner 를 호출해도 그 엔티티의 수정이 커밋 후 DB 에 남는다")
+    void preservesOtherManagedEntitiesInOuterTransaction() {
+        TagJpaEntity savedTag = tagRepository.saveAndFlush(
+                TagJpaEntity.forInsert("detection_test_tag", 910_001, "감지테스트태그", "initial prompt")
+        );
+        Long tagId = savedTag.getId();
+        ImageDetection detection = imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, MODEL, NOW).orElseThrow();
+        detection.completeWith(0);
+        TransactionTemplate outer = new TransactionTemplate(transactionManager);
+
+        try {
+            outer.executeWithoutResult(status -> {
+                TagJpaEntity loadedTag = tagRepository.findById(tagId).orElseThrow();
+                boolean saved = imageDetectionPort.saveResultIfOwner(detection, List.of(), NOW.plusSeconds(30));
+                assertThat(saved).isTrue();
+                assertThat(Hibernate.isInitialized(detectionRepository.getReferenceById(detection.getId()))).isFalse();
+
+                loadedTag.apply("detection_test_tag_updated", 910_001, "감지테스트태그", "updated prompt");
+            });
+
+            TagJpaEntity reloaded = tagRepository.findById(tagId).orElseThrow();
+            assertThat(reloaded.getTagName()).isEqualTo("detection_test_tag_updated");
+            assertThat(reloaded.getTagPrompt()).isEqualTo("updated prompt");
+        } finally {
+            tagRepository.deleteById(tagId);
+        }
+    }
+
+    @Test
+    @DisplayName("바깥 트랜잭션에서 감지 작업을 먼저 조회한 뒤 DONE 저장하면 같은 트랜잭션에서 다시 조회해도 DONE 이 보인다")
+    void seesUpdatedStatusWhenDetectionWasLoadedInOuterTransaction() {
+        ImageDetection claimed = imageDetectionPort.tryClaimWithFlush(GENERATE_IMAGE_ID, MODEL, NOW).orElseThrow();
+        DetectedItem sofa = new DetectedItem(null, 0, "베이지 패브릭 2인 소파", "소파",
+                new BoundingBox(400, 100, 900, 600), 650, 350, List.of(0.5));
+        TransactionTemplate outer = new TransactionTemplate(transactionManager);
+
+        ImageDetection foundAfterSave = outer.execute(status -> {
+            ImageDetection loadedBeforeSave = imageDetectionPort.findByGenerateImageId(GENERATE_IMAGE_ID).orElseThrow();
+            assertThat(loadedBeforeSave.getStatus()).isEqualTo(DetectionStatus.RUNNING);
+
+            loadedBeforeSave.completeWith(1);
+            boolean saved = imageDetectionPort.saveResultIfOwner(loadedBeforeSave, List.of(sofa), NOW.plusSeconds(30));
+            assertThat(saved).isTrue();
+
+            return imageDetectionPort.findByGenerateImageId(GENERATE_IMAGE_ID).orElseThrow();
+        });
+
+        assertThat(foundAfterSave).isNotNull();
+        assertThat(foundAfterSave.getStatus()).isEqualTo(DetectionStatus.DONE);
+        assertThat(imageDetectionPort.findItemsByDetectionId(claimed.getId())).hasSize(1);
     }
 
     /** 같은 동작을 여러 스레드에서 동시에 실행하고, 값을 돌려받은(성공한) 횟수를 센다. */

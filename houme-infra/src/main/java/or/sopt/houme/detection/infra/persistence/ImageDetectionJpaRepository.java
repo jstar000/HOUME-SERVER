@@ -38,9 +38,9 @@ public interface ImageDetectionJpaRepository extends JpaRepository<ImageDetectio
 
     /**
      * 작업을 끝낸다. 아직 RUNNING 이고 시도 횟수가 같을 때만(= 그사이 아무도 이어받지 않았을 때만) 갱신된다.
-     * 호출자의 트랜잭션 안에서 실행한다.
+     * 호출자의 트랜잭션 안에서 실행하며, 호출자 영속성 컨텍스트를 비우지 않도록 {@code clearAutomatically} 는 켜지 않는다.
      */
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("""
             UPDATE ImageDetectionJpaEntity d
                SET d.status = :status,
